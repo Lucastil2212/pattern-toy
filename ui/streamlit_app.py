@@ -59,6 +59,105 @@ PRESETS = {
             {"op": "agg_run_count", "params": {}},
         ],
     },
+    # Additional presets (beads pattern_toy-s0i)
+    "Max alignment": {
+        "A": DEFAULT_A,
+        "B": DEFAULT_B,
+        "pipeline": [
+            {"op": "align", "params": {}},
+            {"op": "map_product", "params": {}},
+            {"op": "agg_peakiness", "params": {}},
+        ],
+    },
+    "L1 distance": {
+        "A": DEFAULT_A,
+        "B": DEFAULT_B,
+        "pipeline": [
+            {"op": "align", "params": {}},
+            {"op": "map_diff", "params": {}},
+            {"op": "transform_abs", "params": {}},
+            {"op": "agg_sum", "params": {}},
+        ],
+    },
+    "Correlation entropy": {
+        "A": DEFAULT_A,
+        "B": DEFAULT_B,
+        "pipeline": [
+            {"op": "align", "params": {}},
+            {"op": "map_product", "params": {}},
+            {"op": "transform_normalize", "params": {"mode": "zscore"}},
+            {"op": "agg_entropy", "params": {"bins": 10}},
+        ],
+    },
+    "Smooth then peak": {
+        "A": DEFAULT_A,
+        "B": DEFAULT_B,
+        "pipeline": [
+            {"op": "align", "params": {}},
+            {"op": "map_product", "params": {}},
+            {"op": "transform_smooth", "params": {"window": 2}},
+            {"op": "agg_peakiness", "params": {}},
+        ],
+    },
+    "Top-2 agreement": {
+        "A": DEFAULT_A,
+        "B": DEFAULT_B,
+        "pipeline": [
+            {"op": "align", "params": {}},
+            {"op": "map_diff", "params": {}},
+            {"op": "transform_abs", "params": {}},
+            {"op": "filter_top_k", "params": {"k": 2}},
+        ],
+    },
+    "Run length similar": {
+        "A": DEFAULT_A,
+        "B": DEFAULT_B,
+        "pipeline": [
+            {"op": "align", "params": {}},
+            {"op": "map_diff", "params": {}},
+            {"op": "transform_abs", "params": {}},
+            {"op": "filter_threshold", "params": {"t": 1, "above": False}},
+            {"op": "agg_run_count", "params": {}},
+        ],
+    },
+    "Spectral peak": {
+        "A": DEFAULT_A,
+        "B": DEFAULT_B,
+        "pipeline": [
+            {"op": "align", "params": {}},
+            {"op": "map_product", "params": {}},
+            {"op": "transform_fft_mag", "params": {}},
+        ],
+    },
+    "Rank correlation": {
+        "A": DEFAULT_A,
+        "B": DEFAULT_B,
+        "pipeline": [
+            {"op": "align", "params": {}},
+            {"op": "map_product", "params": {}},
+            {"op": "transform_rank", "params": {}},
+            {"op": "agg_sum", "params": {}},
+        ],
+    },
+    "Mod 10 kaleidoscope": {
+        "A": DEFAULT_A,
+        "B": DEFAULT_B,
+        "pipeline": [
+            {"op": "align", "params": {}},
+            {"op": "map_sum", "params": {}},
+            {"op": "transform_mod", "params": {"m": 10}},
+        ],
+    },
+    "Bandpass energy": {
+        "A": DEFAULT_A,
+        "B": DEFAULT_B,
+        "pipeline": [
+            {"op": "align", "params": {}},
+            {"op": "map_product", "params": {}},
+            {"op": "filter_bandpass", "params": {"lo": 5, "hi": 50}},
+            {"op": "agg_sum", "params": {}},
+        ],
+    },
 }
 
 
