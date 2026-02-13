@@ -1,0 +1,467 @@
+Below is a **design document** you can drop into Cursor and build against. It’s structured like an internal engineering spec: goals, UX, architecture, data model, plugin system for function chaining, rendering options (including Manim), and milestones.
+
+---
+
+# Design Doc: Pattern Kaleidoscope Toy (Circular Alignment + Function Chains + Graph Views)
+
+## 0) Summary
+
+Build an interactive “math toy” that:
+
+* Holds **two fixed-length sequences** (hard-coded or user-editable).
+* Treats one as **static** and the other as **circularly shiftable** via a **knob** (phase/rotation).
+* For each knob position (k), aligns pairs ((A[i], B[(i+k)\bmod N])).
+* Applies a **chain of functions / filters** (a pipeline) to produce:
+
+  * **Numeric outputs** (vectors and scalar scores)
+  * **Graph outputs** (plots, heatmaps, network graphs, and optionally animated sweeps)
+* Supports exploring patterns by changing:
+
+  * Shift (k)
+  * Pipeline composition
+  * Parameters (modulus, thresholds, nonlinearity)
+  * Aggregation method (sum, mean, entropy, run count, etc.)
+
+Manim integration is supported primarily for **high-quality animations and “knob sweep movies”**. For real-time interaction, use a lightweight UI (Streamlit / PySide) and optionally “export to Manim.”
+
+---
+
+## 1) Goals / Non-Goals
+
+### Goals
+
+1. **Interactive knob**: shift B by (k) with immediate visual response.
+2. **Composable pipeline**: chain operations like `align -> map -> filter -> aggregate -> visualize`.
+3. **Multiple views**:
+
+   * Aligned table view
+   * Output strip (per-index values)
+   * Scalar readouts across shifts
+   * Plots (line/bar), heatmaps (shift vs index), and optional graph/network view
+4. **Export**:
+
+   * Save snapshots of current state
+   * Export “sweep animation” across all k (Manim)
+   * Export datasets (CSV/JSON)
+
+### Non-Goals (v1)
+
+* Fully interactive Manim (Manim is fundamentally offline-rendered; interactive is possible but not the happy path).
+* Arbitrary-length, very large N with high-performance GPU rendering (can be added later).
+
+---
+
+## 2) Primary UX
+
+### Core Interaction
+
+* **Knob**: integer slider (k \in [0, N-1])
+* **Pipeline editor**:
+
+  * Dropdown to add operations
+  * Reorder operations
+  * Edit operation parameters
+  * Toggle operations on/off
+* **Views** (tabs):
+
+  1. “Alignment” (table and paired strips)
+  2. “Output Vector” (per-index numbers and plot)
+  3. “Shift Scan” (scalar score across all k)
+  4. “Heatmap” (k vs i matrix of output)
+  5. “Graph View” (optional mapping to nodes/edges)
+  6. “Export” (snapshot, CSV, Manim render)
+
+### Default Starter Preset
+
+* A = `[1,2,4,8,7,5]`
+* B = `[3,9,6,6,9,3]`
+* Pipeline:
+
+  1. Align(A, B, shift=k)
+  2. Map: `product` (a*b)
+  3. Aggregate: `sum` (scalar readout)
+* Views:
+
+  * Scalar readout S(k)
+  * Output vector bar plot
+
+---
+
+## 3) Technical Architecture
+
+### Recommendation (Pragmatic)
+
+Use a two-layer approach:
+
+1. **Interactive Explorer (real-time)**
+
+   * UI: **Streamlit** (fast iteration) or **PySide6** (more app-like)
+   * Plotting: **Matplotlib** or **Plotly**
+   * Core engine: pure Python modules
+
+2. **Manim Exporter (offline render)**
+
+   * Given a saved “session state” (A, B, pipeline, k sweep parameters), produce an animation/video using Manim.
+
+This avoids fighting Manim for interactivity while still leveraging it for beautiful animations.
+
+### Modules
+
+```
+pattern_toy/
+  core/
+    sequences.py        # data structures for A/B
+    alignment.py        # cyclic shifts, pairing
+    pipeline.py         # pipeline definition and execution
+    ops/                # operation plugins
+      map_ops.py
+      filter_ops.py
+      agg_ops.py
+      transforms.py
+      graph_ops.py
+    metrics.py          # entropy, runs, peaks, etc.
+    session.py          # save/load JSON
+  ui/
+    streamlit_app.py    # interactive explorer
+    components.py       # pipeline editor, view tabs
+  render/
+    manim_scene.py      # Manim scenes for sweep
+    export.py           # CLI export to mp4/gif
+  tests/
+```
+
+### 3.1) Technical Decisions (Resolved)
+
+The following choices are fixed for this project; the rest of the design assumes them.
+
+| Area | Decision | Rationale |
+|------|----------|-----------|
+| **UI framework** | **Streamlit** | Fast iteration, simple state model, good fit for data-exploration toy; avoids PySide6 app packaging and event-loop complexity. |
+| **Plotting** | **Plotly** | Interactive zoom, pan, hover; better for exploring scan plots and heatmaps; aligns with “interactive explorer” goal. |
+| **Python** | **3.11+** | Type hints, performance, broad library support. |
+| **Package management** | **pip + requirements.txt** | Simple, universal; no monorepo or extra tooling. |
+| **Testing** | **pytest** | Standard for Python; supports parametrized and golden tests. |
+| **Core arrays** | **NumPy** | Frame fields (A, B_shift, pairs, vector, mask) are `np.ndarray`; scalar/graph remain Python types. |
+| **Session persistence** | **JSON** | As specified in §8; single file per session, human-editable. |
+| **Task tracking** | **Beads** | Git-backed, dependency-aware task graph for agents; `bd` CLI in repo, tasks in `.beads/` (see [beads](https://github.com/steveyegge/beads)). |
+
+**Out of scope for v1:** PySide6, Matplotlib-only plotting, Poetry/uv, Python 3.9.
+
+---
+
+## 4) Core Data Model
+
+### Sequences
+
+* `A: list[float|int]`
+* `B: list[float|int]`
+* `N = len(A) = len(B)` (v1 assumes equal length)
+
+### Alignment
+
+For shift (k):
+
+* `B_shift[i] = B[(i+k) % N]`
+* `pairs[i] = (A[i], B_shift[i])`
+
+### Pipeline
+
+A pipeline is a list of operations; each operation consumes and produces a structured “frame.”
+
+#### Frame (suggested schema)
+
+```python
+Frame = {
+  "k": int,
+  "N": int,
+  "A": np.array shape (N,),
+  "B": np.array shape (N,),
+  "B_shift": np.array shape (N,),
+  "pairs": np.array shape (N,2),
+  "vector": np.array shape (N,),     # current per-index output
+  "mask": np.array shape (N,),       # optional boolean mask
+  "scalar": float|None,              # optional scalar output
+  "graph": dict|None,                # optional graph data
+  "meta": dict                        # op-specific extras
+}
+```
+
+Rule: operations should be explicit about which fields they read/write.
+
+---
+
+## 5) Operation Plugin System
+
+### Operation Interface
+
+Each op has:
+
+* `id`, `name`
+* `params` (dict)
+* `apply(frame) -> frame` (pure function preferred)
+
+### Operation Categories
+
+#### A) MapOps (pairwise or vector-wise)
+
+* `product`: (v_i = A_i \cdot B^{(k)}_i)
+* `sum`: (v_i = A_i + B^{(k)}_i)
+* `diff`: (v_i = A_i - B^{(k)}_i)
+* `absdiff`: (|A_i - B^{(k)}_i|)
+* `powdiff`: ((A_i - B^{(k)}_i)^p)
+* `xor`: bitwise XOR (ints)
+* `mod`: ((A_i + B^{(k)}_i) \bmod m)
+
+#### B) Filters (produce/modify masks)
+
+* `threshold(v > t)`
+* `top_k_indices`
+* `bandpass` (value range)
+* `runs` detector (mark run boundaries)
+
+Mask semantics:
+
+* If a mask exists, subsequent ops can apply it (zero-out or drop indices depending on “mask mode”).
+
+#### C) Aggregators (vector -> scalar)
+
+* `sum`, `mean`, `std`
+* `l2_norm`
+* `entropy` (over discretized bins)
+* `peakiness` (max / mean)
+* `autocorr` score (vector correlation with itself shifted)
+* `run_count` (on mask)
+* `sign_changes`
+
+#### D) Transforms (vector -> vector)
+
+* `normalize` (z-score / minmax)
+* `smooth` (moving average)
+* `fft_mag` (magnitude spectrum)
+* `rank` (convert to ranks)
+* `diff1` (first difference)
+* `cumsum`
+
+#### E) GraphOps (vector/pairs -> graph)
+
+Graph view is optional but powerful:
+
+* Node per index i
+* Edge i->j if relationship holds (e.g., both exceed threshold, or similarity)
+* Edge weight from `vector[i]` or `abs(A_i - B_i)`
+* Or treat each pair as a node in bipartite graph (A side / B side)
+
+Output format (simple):
+
+```python
+graph = {
+  "nodes": [{"id": "i0", "label": "0", "value": ...}, ...],
+  "edges": [{"src": "i0", "dst": "i3", "weight": ...}, ...]
+}
+```
+
+---
+
+## 6) Visualizations (Views)
+
+### View 1: Alignment Table
+
+* Columns: i, A[i], B_shift[i], pair, vector[i], mask[i]
+* Highlight masked indices
+
+### View 2: Output Vector Plot
+
+* Bar or line plot of `vector`
+* Optional overlay of A and B_shift
+* Toggle normalization and smoothing
+
+### View 3: Shift Scan (scalar across k)
+
+Compute scalar for every shift:
+
+* `scan[k] = pipeline_result.scalar` (or aggregate of vector if scalar not set)
+  Plot scan as line/bar. Mark max/min.
+
+### View 4: Heatmap (k vs i)
+
+For every shift k, compute vector output:
+
+* `M[k, i] = vector[i]`
+  Heatmap reveals repeating motifs (especially with mod ops).
+
+### View 5: Graph View
+
+* Use NetworkX layout + Matplotlib
+* Or Plotly network scatter
+
+---
+
+## 7) Manim Integration Plan
+
+### Reality check
+
+Manim is best for:
+
+* **Animations** of shifting alignments, sweeping k, morphing plots
+  Not best for:
+* Real-time interaction (unless you build a custom runtime loop and accept constraints)
+
+### Export Workflow
+
+1. User explores in UI (Streamlit/PySide)
+2. Click “Export Manim Sweep”
+3. Save session JSON to `exports/session_YYYYMMDD_HHMM.json`
+4. Run CLI:
+
+   * `python -m pattern_toy.render.export --session <path> --out <mp4>`
+
+### Manim Scenes (v1)
+
+* Scene A: “Alignment + Vector strip”
+
+  * Show A and shifted B as rows
+  * Highlight pairing
+  * Show vector bars under them
+  * Animate k from 0..N-1
+* Scene B: “Scan plot buildup”
+
+  * As k advances, append scalar point to scan plot
+* Scene C: “Heatmap reveal”
+
+  * Fill one row per k
+
+Manim will read the session JSON and re-run the pipeline for each k (deterministic).
+
+---
+
+## 8) Session & Reproducibility
+
+### Save/Load Format (JSON)
+
+* sequences A/B
+* pipeline ops and parameters
+* current k
+* visualization settings (plot type, bins, normalization)
+* export settings (fps, resolution, sweep mode)
+
+Example keys:
+
+```json
+{
+  "A": [1,2,4,8,7,5],
+  "B": [3,9,6,6,9,3],
+  "k": 0,
+  "pipeline": [
+    {"op": "align", "params": {"static": "A"}},
+    {"op": "map_product", "params": {}},
+    {"op": "agg_sum", "params": {}}
+  ],
+  "viz": {"vector_plot": "bar", "heatmap": true}
+}
+```
+
+---
+
+## 9) Performance Considerations
+
+* For N up to a few thousand, Python+NumPy will be fine.
+* Cache:
+
+  * Precompute all `B_shift` arrays for each k
+  * Cache pipeline results per k if pipeline unchanged
+* In UI, debounce pipeline edits to avoid recompute storms.
+
+---
+
+## 10) Testing Strategy
+
+### Unit Tests
+
+* shift correctness
+* pipeline op correctness
+* determinism of scan
+* mask semantics
+* JSON session round-trip
+
+### Golden Tests
+
+* For the default sequences, verify `scan` values under known pipeline:
+
+  * `product + sum` should produce a fixed 6-length scan vector (store expected).
+
+---
+
+## 11) Milestones (Build Order)
+
+### Milestone 1: Core Engine
+
+* Implement alignment + frame
+* Implement pipeline runner
+* Implement map ops: product/sum/diff/mod
+* Implement agg ops: sum/mean/entropy (simple)
+* CLI: run pipeline for one k, run scan for all k
+
+### Milestone 2: Interactive UI (Streamlit)
+
+* Sequence editor (text -> list)
+* Knob slider k
+* Pipeline builder (add/remove/reorder ops)
+* Views 1–4 (table, vector plot, scan plot, heatmap)
+* Export session JSON
+
+### Milestone 3: Manim Exporter
+
+* Read session JSON
+* Render sweep scenes
+* Output mp4/gif
+
+### Milestone 4: Graph View + Advanced Metrics
+
+* GraphOps + graph rendering tab
+* Run-count, peakiness, FFT view
+
+---
+
+## 12) “Interesting Defaults” (to make it feel magical)
+
+Add these presets so the toy immediately yields patterns:
+
+1. **Cross-correlation scan**
+
+   * map: product
+   * agg: sum
+2. **Mismatch energy**
+
+   * map: diff
+   * transform: pow(p=2)
+   * agg: sum
+3. **Residue kaleidoscope**
+
+   * map: sum
+   * transform: mod(m=7)
+   * heatmap view
+4. **Binary mask art**
+
+   * map: diff
+   * filter: threshold(|diff| < t)
+   * agg: run_count
+   * heatmap of mask
+
+---
+
+## 13) Implementation Notes (Cursor-friendly)
+
+* Keep ops small, pure, and parameterized.
+* Prefer NumPy arrays inside frame for speed and simplicity.
+* Make pipeline configs declarative (list of dicts) so UI can edit them easily.
+* Keep Manim renderer separate: it should consume session JSON, not UI state.
+
+---
+
+If you want, I can also generate:
+
+* A repo skeleton (folders + stub files)
+* A minimal Streamlit app spec (exact components and state model)
+* A Manim scene outline (which mobjects, what animations, how to layout alignment + plots)
+
+**Implementation tracking:** All work is tracked in **Beads** (`.beads/`). Run `bd ready` for next tasks; epics pattern_toy-rk8 (M1), pattern_toy-dks (M2), pattern_toy-857 (M3), pattern_toy-xw1 (M4). See AGENTS.md.

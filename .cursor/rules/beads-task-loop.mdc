@@ -1,0 +1,51 @@
+---
+description: Beads task loop — work through implementation one task at a time until done
+alwaysApply: true
+---
+
+# Beads Task Loop
+
+When implementing this project, follow this loop until all work is complete.
+
+## 1. Get next work
+
+```bash
+bd ready
+```
+
+Pick the **first task** (not the epic). If only epics appear or the list is empty, all tasks are done; run `bd list --status open` to confirm.
+
+## 2. Claim the task
+
+```bash
+bd update <id> --claim
+```
+
+(Or `bd update <id> --status in_progress`.) Use the exact issue ID from `bd ready` (e.g. `pattern_toy-rk8.7`).
+
+## 3. Implement
+
+- **Scope:** Implement only what the task title and description require. Don’t do the next task yet.
+- **Reference:** Use the repo root **`design_document`** for data models, module layout (§3), ops (§5), and views (§6).
+- **Tech stack:** Streamlit, Plotly, Python 3.11+, NumPy, pytest (§3.1).
+
+## 4. Verify
+
+- Run tests if they exist: `pytest tests/`
+- Fix linter errors in changed files.
+
+## 5. Close the task
+
+```bash
+bd close <id> --reason "Done: <brief summary>"
+```
+
+## 6. Repeat
+
+Go back to step 1. Continue until `bd ready` shows no tasks (only epics or empty).
+
+## Notes
+
+- Prefer **one task per session turn** so the loop is easy to resume.
+- For “Repo skeleton” and similar, match the layout in design_document §3 (core/, ui/, render/, tests/).
+- Don’t skip tasks: dependency order is already set in Beads.

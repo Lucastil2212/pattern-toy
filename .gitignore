@@ -1,0 +1,23 @@
+# Virtual environment
+venv/
+.venv/
+env/
+
+# Python
+__pycache__/
+*.py[cod]
+*.egg-info/
+.eggs/
+dist/
+build/
+*.egg
+
+# Session / export outputs
+session_*.json
+media/
+
+# IDE / OS
+.idea/
+.vscode/
+*.swp
+.DS_Store
